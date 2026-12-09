@@ -1,0 +1,85 @@
+# Publica no servidor da Hostinger o pacote (.tar.gz) anexado ao Release de uma tag.
+# A chave do CI entra como o usuario deploy (sem senha, sem sudo, sem docker) e so consegue rodar
+# /usr/local/bin/alfaero-deploy, que aceita "deploy <app> <tag>", guarda a versao em releases/<tag> e troca o
+# link vivo. Serve para o deploy depois do merge e para o rollback (versao ja guardada so e reapontada).
+name: deploy-ssh
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      app:
+        description: Nome do app no alfaero-deploy do servidor (ex. founding-pilots)
+        type: string
+        required: true
+      asset:
+        description: Pacote anexado ao Release
+        type: string
+        default: site.tar.gz
+      url:
+        description: Endereco para conferir depois do deploy (vazio = nao confere)
+        type: string
+        default: ''
+    secrets:
+      deploy-key:
+        description: Chave privada do usuario deploy (secret da org HOSTINGER_DEPLOY_KEY)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Valida a tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag invalida: '$TAG' (esperado vX.Y.Z)."; exit 1; }
+
+      - name: Baixa e confere o pacote do Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --pattern "$ASSET.sha256" \
+            || { echo "::error::O Release $TAG nao tem $ASSET anexado. Nada foi publicado."; exit 1; }
+          sha256sum -c "$ASSET.sha256"
+
+      - name: Publica pelo usuario deploy
+        env:
+          TAG: ${{ inputs.tag }}
+          APP: ${{ inputs.app }}
+          ASSET: ${{ inputs.asset }}
+          HOST: ${{ vars.HOSTINGER_HOST }}
+          KNOWN_HOSTS: ${{ vars.HOSTINGER_KNOWN_HOSTS }}
+          KEY: ${{ secrets.deploy-key }}
+        run: |
+          [ -n "$HOST" ] && [ -n "$KNOWN_HOSTS" ] || { echo "::error::Variaveis HOSTINGER_HOST/HOSTINGER_KNOWN_HOSTS ausentes neste repo."; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "deploy@$HOST" "deploy $APP $TAG" < "$ASSET" | tee deploy.log
+          grep -q "^ok $APP $TAG$" deploy.log || { echo "::error::O servidor nao confirmou o deploy."; exit 1; }
+          rm -f ~/.ssh/deploy_key
+          echo "### Deploy $APP $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Confere o endereco
+        if: inputs.url != ''
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL")
+          echo "$URL -> $code"
+          [ "$code" = "200" ] || { echo "::error::$URL respondeu $code."; exit 1; }
+          echo "- $URL: $code" >> "$GITHUB_STEP_SUMMARY"

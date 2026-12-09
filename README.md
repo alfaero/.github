@@ -33,8 +33,9 @@ Run workflow com uma tag -> deploy daquela tag (rollback ou reimplantar)
 | `ci-python.yml` | instala as dependencias e roda o pytest |
 | `ecr-image-buildx.yml` | garante no ECR a imagem da tag; se nao existe, monta (QEMU + buildx) a partir do codigo daquela tag do git |
 | `deploy-lambda-image.yml` | aponta Lambdas de imagem para a imagem da tag e confere o digest de cada uma |
+| `deploy-ssh.yml` | publica na Hostinger pelo usuario `deploy` (chave presa ao `/usr/local/bin/alfaero-deploy`): guarda a versao em releases/<tag> e troca o link vivo |
 
-Os de deploy por imagem e Hostinger entram nas proximas fases.
+
 
 ## Integrar um repo
 
