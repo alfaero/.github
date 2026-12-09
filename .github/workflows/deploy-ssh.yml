@@ -1,7 +1,8 @@
 # Publica no servidor da Hostinger o pacote (.tar.gz) anexado ao Release de uma tag.
 # A chave do CI entra como o usuario deploy (sem senha, sem sudo, sem docker) e so consegue rodar
 # /usr/local/bin/alfaero-deploy, que aceita "deploy <app> <tag>", guarda a versao em releases/<tag> e troca o
-# link vivo. Serve para o deploy depois do merge e para o rollback (versao ja guardada so e reapontada).
+# link vivo, conferindo a pagina pela origem (volta a versao anterior se falhar). Serve para o deploy depois do
+# merge e para o rollback (versao ja guardada so e reapontada).
 name: deploy-ssh
 
 on:
@@ -71,15 +72,19 @@ jobs:
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
             "deploy@$HOST" "deploy $APP $TAG" < "$ASSET" | tee deploy.log
           grep -q "^ok $APP $TAG$" deploy.log || { echo "::error::O servidor nao confirmou o deploy."; exit 1; }
+          # O servidor confere a pagina pela origem (nginx local) e volta a versao anterior se nao vier 200.
+          grep -qE "^origem .* -> 200$" deploy.log || { echo "::error::O servidor nao confirmou a pagina pela origem."; exit 1; }
           rm -f ~/.ssh/deploy_key
           echo "### Deploy $APP $TAG" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Confere o endereco
+      - name: Confere o endereco publico (so aviso)
         if: inputs.url != ''
         env:
           URL: ${{ inputs.url }}
         run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL")
+          # O Cloudflare bloqueia IP de datacenter (403 para o runner). A conferencia que vale e a da origem, feita
+          # no servidor no passo anterior; aqui fica so o registro.
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL" || true)
           echo "$URL -> $code"
-          [ "$code" = "200" ] || { echo "::error::$URL respondeu $code."; exit 1; }
-          echo "- $URL: $code" >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" = "200" ] || echo "::warning::$URL respondeu $code para o runner (Cloudflare costuma bloquear o IP do GitHub)."
+          echo "- $URL: $code (visto do runner)" >> "$GITHUB_STEP_SUMMARY"
