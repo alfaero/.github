@@ -1,0 +1,64 @@
+# Aponta uma ou mais Lambdas de imagem para a imagem de uma tag no ECR e confere que cada uma ficou com
+# exatamente aquele digest. Serve para o deploy depois do merge e para o rollback.
+# So troca a imagem: memoria, timeout, comando (image-config) e infraestrutura continuam no deploy local.
+name: deploy-lambda-image
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      ecr-repository:
+        type: string
+        required: true
+      functions:
+        description: Nomes das funcoes Lambda, separados por espaco
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Valida a tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag invalida: '$TAG' (esperado vX.Y.Z)."; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gh-${{ github.event.repository.name }}-${{ github.run_id }}
+
+      - name: Publica e confere o digest
+        env:
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ inputs.ecr-repository }}
+          FUNCTIONS: ${{ inputs.functions }}
+        run: |
+          digest=$(aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$TAG" \
+            --query 'imageDetails[0].imageDigest' --output text) \
+            || { echo "::error::Imagem $REPO:$TAG nao esta no ECR. Nada foi publicado."; exit 1; }
+          account=$(aws sts get-caller-identity --query Account --output text)
+          uri="$account.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO:$TAG"
+          echo "### Deploy $TAG ($digest)" >> "$GITHUB_STEP_SUMMARY"
+          for fn in $FUNCTIONS; do
+            echo "-> $fn"
+            aws lambda update-function-code --function-name "$fn" --image-uri "$uri" >/dev/null
+            aws lambda wait function-updated --function-name "$fn"
+            got=$(aws lambda get-function --function-name "$fn" --query Code.ResolvedImageUri --output text)
+            [ "${got##*@}" = "$digest" ] || { echo "::error::$fn ficou com ${got##*@}, esperado $digest."; exit 1; }
+            echo "- \`$fn\`: $TAG" >> "$GITHUB_STEP_SUMMARY"
+          done
