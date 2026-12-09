@@ -102,9 +102,14 @@ jobs:
         run: |
           aws ecr batch-get-image --repository-name "$REPO" --image-ids imageTag="$TAG" \
             --query 'images[0]' --output json > img.json
-          jq -r .imageManifest img.json > manifest.json
+          # -j: os bytes exatos do manifesto, sem a quebra de linha que o -r acrescenta (um byte a mais muda o
+          # digest e o ECR criaria OUTRA imagem com a tag, deixando a imagem em uso desprotegida)
+          jq -j .imageManifest img.json > manifest.json
+          digest=$(jq -r .imageId.imageDigest img.json)
           media=$(jq -r '.imageManifestMediaType // empty' img.json)
-          out=$(aws ecr put-image --repository-name "$REPO" --image-tag "$IN_USE" \
+          out=$(aws ecr put-image --repository-name "$REPO" --image-tag "$IN_USE" --image-digest "$digest" \
             --image-manifest "file://manifest.json" ${media:+--image-manifest-media-type "$media"} 2>&1 >/dev/null) \
             || { echo "$out" | grep -q ImageAlreadyExistsException || { echo "::error::$out"; exit 1; }; }
-          echo "- \`$IN_USE\` agora aponta para \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          now=$(aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$IN_USE" --query 'imageDetails[0].imageDigest' --output text)
+          [ "$now" = "$digest" ] || { echo "::error::$IN_USE ficou em $now, esperado $digest ($TAG)."; exit 1; }
+          echo "- \`$IN_USE\` agora aponta para \`$TAG\` ($digest)" >> "$GITHUB_STEP_SUMMARY"
