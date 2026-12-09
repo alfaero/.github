@@ -1,0 +1,45 @@
+# CI de projeto Node: instala, testa e (opcional) faz build.
+name: ci-node
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        type: string
+        default: '22'
+      working-directory:
+        type: string
+        default: '.'
+      install-command:
+        type: string
+        default: 'npm ci'
+      test-command:
+        type: string
+        default: 'npm test'
+      build-command:
+        description: Vazio = sem build
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Instala
+        run: ${{ inputs.install-command }}
+      - name: Testa
+        run: ${{ inputs.test-command }}
+      - name: Build
+        if: inputs.build-command != ''
+        run: ${{ inputs.build-command }}

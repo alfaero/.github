@@ -1,0 +1,33 @@
+name: next-version
+description: Calcula a proxima tag vX.Y.Z pela etiqueta versao:* do PR mergeado neste commit
+outputs:
+  tag:
+    description: Tag calculada (ex. v1.4.4)
+    value: ${{ steps.calc.outputs.tag }}
+  existing:
+    description: true quando o commit ja tinha a tag (rerun)
+    value: ${{ steps.calc.outputs.existing }}
+runs:
+  using: composite
+  steps:
+    - id: labels
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        labels=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+          --jq '[.[] | select(.merged_at != null)][0].labels[].name' 2>/dev/null || true)
+        {
+          echo 'labels<<EOF_LABELS'
+          echo "$labels"
+          echo 'EOF_LABELS'
+        } >> "$GITHUB_OUTPUT"
+    - id: calc
+      shell: bash
+      env:
+        LABELS: ${{ steps.labels.outputs.labels }}
+      run: |
+        git fetch --tags --force --quiet
+        export TAGS="$(git tag -l 'v*')"
+        export HEAD_TAGS="$(git tag --points-at HEAD)"
+        node "${{ github.action_path }}/next-version.mjs"

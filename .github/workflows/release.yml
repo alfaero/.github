@@ -1,0 +1,91 @@
+# Gera a versao vX.Y.Z do commit mergeado, empacota e cria o Release com o pacote anexado.
+# Nao faz commit na branch: a versao mora so na tag.
+# Rerun no mesmo commit reaproveita a tag e o Release que ja existem.
+name: release
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        type: string
+        default: '22'
+      working-directory:
+        type: string
+        default: '.'
+      install-command:
+        type: string
+        default: 'npm ci'
+      package-command:
+        description: Comando que gera o pacote (ex. "zip -r function.zip src package.json")
+        type: string
+        required: true
+      artifact:
+        description: Caminho do pacote gerado, relativo ao working-directory (um arquivo)
+        type: string
+        required: true
+    outputs:
+      tag:
+        description: Tag publicada (ex. v1.4.4)
+        value: ${{ jobs.release.outputs.tag }}
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: version
+        uses: alfaero/.github/.github/actions/next-version@main
+      - id: exists
+        name: Release ja existe?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG ja existe: nada a empacotar."
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.exists.outputs.found == 'false'
+        with:
+          node-version: ${{ inputs.node-version }}
+      - name: Instala
+        if: steps.exists.outputs.found == 'false'
+        run: ${{ inputs.install-command }}
+      - name: Empacota
+        if: steps.exists.outputs.found == 'false'
+        run: ${{ inputs.package-command }}
+      - name: Cria tag e Release
+        if: steps.exists.outputs.found == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          ARTIFACT: ${{ inputs.artifact }}
+        run: |
+          test -f "$ARTIFACT" || { echo "::error::Pacote $ARTIFACT nao foi gerado."; exit 1; }
+          sha256sum "$ARTIFACT" | tee "$ARTIFACT.sha256"
+          gh release create "$TAG" "$ARTIFACT" "$ARTIFACT.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG" --generate-notes --latest
+      - name: Resumo
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: echo "### Versao $TAG" >> "$GITHUB_STEP_SUMMARY"

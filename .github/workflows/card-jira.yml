@@ -1,0 +1,36 @@
+# Checagem do card do Jira: o PR precisa ter ALF-123 no titulo ou no nome da branch.
+# A etiqueta "sem-card" libera (hotfix sem card).
+name: card-jira
+
+on:
+  workflow_call:
+
+permissions:
+  pull-requests: read
+
+jobs:
+  card:
+    name: card-jira
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confere ALF-123 no titulo ou na branch
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          if [ -z "$TITLE$BRANCH" ]; then
+            echo "::error::Esta checagem so roda em pull_request."
+            exit 1
+          fi
+          if printf '%s\n' "$LABELS" | tr ',' '\n' | grep -qx 'sem-card'; then
+            echo "Etiqueta sem-card presente: liberado sem card."
+            exit 0
+          fi
+          card=$(printf '%s\n%s\n' "$TITLE" "$BRANCH" | grep -oiE '\bALF-[0-9]+\b' | head -1 | tr '[:lower:]' '[:upper:]')
+          if [ -n "$card" ]; then
+            echo "Card encontrado: $card"
+            exit 0
+          fi
+          echo "::error::Coloque o card do Jira (ex.: ALF-123) no titulo do PR ou no nome da branch. Hotfix sem card: etiqueta sem-card."
+          exit 1
