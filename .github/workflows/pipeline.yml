@@ -1,0 +1,9 @@
+name: pipeline
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+jobs:
+  card-jira:
+    uses: ./.github/workflows/card-jira.yml

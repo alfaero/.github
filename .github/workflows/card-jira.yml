@@ -5,8 +5,7 @@ name: card-jira
 on:
   workflow_call:
 
-permissions:
-  pull-requests: read
+permissions: {}
 
 jobs:
   card:

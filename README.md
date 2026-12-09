@@ -50,10 +50,15 @@ jobs:
   release:
     if: github.event_name == 'push'
     needs: ci
+    permissions:
+      contents: write
+      pull-requests: read
     uses: alfaero/.github/.github/workflows/release.yml@main
     with:
       package-command: zip -r function.zip src package.json
       artifact: function.zip
 ```
+
+O token da org e so leitura: o job que chama `release.yml` precisa do bloco `permissions` acima.
 
 Checagens obrigatorias no ruleset do repo: `card-jira / card-jira` e `ci / test`.
