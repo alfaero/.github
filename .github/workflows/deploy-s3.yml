@@ -1,0 +1,99 @@
+# Publica no S3 + CloudFront o site estatico anexado ao Release de uma tag (dist.tar.gz).
+# Serve para o deploy depois do merge e para o rollback (mesma tag = mesmos arquivos, sem rebuild).
+# Nao apaga arquivos antigos de assets/: quem esta com a pagina aberta continua carregando as telas.
+name: deploy-s3
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Tag do Release (ex. v1.4.4)
+        type: string
+        required: true
+      bucket:
+        description: Bucket do site
+        type: string
+        required: true
+      distribution-id:
+        description: ID da distribuicao do CloudFront
+        type: string
+        required: true
+      asset:
+        description: Pacote anexado ao Release (tar.gz com o conteudo de dist/)
+        type: string
+        default: dist.tar.gz
+      url:
+        description: Endereco publico, so para o resumo
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Valida a tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag invalida: '$TAG' (esperado vX.Y.Z)."; exit 1; }
+
+      - name: Baixa e confere o pacote do Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --pattern "$ASSET.sha256" \
+            || { echo "::error::O Release $TAG nao tem $ASSET anexado. Nada foi publicado."; exit 1; }
+          sha256sum -c "$ASSET.sha256"
+          mkdir site && tar -xzf "$ASSET" -C site
+          test -f site/index.html || { echo "::error::O pacote nao tem index.html."; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gh-${{ github.event.repository.name }}-${{ github.run_id }}
+
+      - name: Envia ao S3
+        env:
+          BUCKET: ${{ inputs.bucket }}
+        run: |
+          if [ -d site/assets ]; then
+            aws s3 sync site/assets "s3://$BUCKET/assets" \
+              --cache-control "public, max-age=31536000, immutable" --only-show-errors
+          fi
+          aws s3 sync site "s3://$BUCKET" --exclude "assets/*" --exclude "index.html" \
+            --cache-control "public, max-age=3600" --only-show-errors
+          aws s3 cp site/index.html "s3://$BUCKET/index.html" \
+            --cache-control "no-cache" --content-type "text/html; charset=utf-8" --only-show-errors
+
+      - name: Confere o index.html publicado
+        env:
+          BUCKET: ${{ inputs.bucket }}
+        run: |
+          aws s3 cp "s3://$BUCKET/index.html" published.html --only-show-errors
+          cmp site/index.html published.html || { echo "::error::index.html no S3 difere do pacote."; exit 1; }
+
+      - name: Invalida o index no CloudFront
+        env:
+          DIST_ID: ${{ inputs.distribution-id }}
+          TAG: ${{ inputs.tag }}
+          URL: ${{ inputs.url }}
+        run: |
+          id=$(aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/index.html" "/" \
+            --query Invalidation.Id --output text)
+          {
+            echo "### Deploy $TAG"
+            echo "- index.html igual ao do pacote; invalidacao $id"
+            [ -n "$URL" ] && echo "- $URL"
+          } >> "$GITHUB_STEP_SUMMARY"
