@@ -28,6 +28,8 @@ Run workflow com uma tag -> deploy daquela tag (rollback ou reimplantar)
 | `deploy-lambda-zip.yml` | baixa o zip do Release da tag, confere o sha256, publica nas funcoes e confere o CodeSha256 |
 | `deploy-s3.yml` | baixa o `dist.tar.gz` do Release, envia ao S3 com o mesmo cache de hoje (assets imutaveis, index sem cache), confere o index publicado e invalida o CloudFront |
 | `fetch-build-data.yml` | baixa do S3 um pacote de dados gerado fora do git (versao e sha256 fixados num arquivo do repo), confere o hash e entrega como artefato; `ci-node` e `release` recebem com `download-artifact` |
+| `ecs-image-codebuild.yml` | garante no ECR a imagem da tag; se nao existe (nova ou expirada), monta no CodeBuild a partir do fonte anexado ao Release |
+| `deploy-ecs.yml` | registra revisao da definicao de tarefa igual a atual trocando so a imagem, atualiza o servico e move a tag de protecao (ex. em-uso-prd) |
 
 Os de deploy por imagem e Hostinger entram nas proximas fases.
 

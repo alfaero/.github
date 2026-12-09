@@ -1,0 +1,101 @@
+# Garante no ECR a imagem de uma tag (ex. alfaero-atc-ai:v1.4.4). Se ela ja existe, nao faz nada; se nao
+# existe (versao nova, ou expirou pela limpeza do ECR), baixa o fonte da imagem anexado ao Release daquela
+# tag, envia ao S3 de onde o projeto do CodeBuild le e roda o build (o CodeBuild faz docker build e push).
+name: ecs-image-codebuild
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      ecr-repository:
+        description: Repositorio do ECR (ex. alfaero-atc-ai)
+        type: string
+        required: true
+      codebuild-project:
+        description: Projeto do CodeBuild que monta a imagem
+        type: string
+        required: true
+      source-asset:
+        description: Fonte da imagem anexado ao Release (zip com Dockerfile e buildspec.yml)
+        type: string
+        default: image-src.zip
+      source-s3-uri:
+        description: Onde o projeto do CodeBuild le o fonte (s3://bucket/chave.zip)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  image:
+    name: image
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Valida a tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag invalida: '$TAG' (esperado vX.Y.Z)."; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gh-${{ github.event.repository.name }}-${{ github.run_id }}
+
+      - id: check
+        name: Imagem ja existe?
+        env:
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ inputs.ecr-repository }}
+        run: |
+          if aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "Imagem $REPO:$TAG ja esta no ECR: nada a montar."
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Baixa o fonte do Release
+        if: steps.check.outputs.found == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.source-asset }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --pattern "$ASSET.sha256" \
+            || { echo "::error::O Release $TAG nao tem $ASSET anexado. Nada foi montado."; exit 1; }
+          sha256sum -c "$ASSET.sha256"
+
+      - name: Monta a imagem no CodeBuild
+        if: steps.check.outputs.found == 'false'
+        env:
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ inputs.ecr-repository }}
+          PROJECT: ${{ inputs.codebuild-project }}
+          ASSET: ${{ inputs.source-asset }}
+          SRC_URI: ${{ inputs.source-s3-uri }}
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          repo_uri="$account.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+          aws s3 cp "$ASSET" "$SRC_URI" --only-show-errors
+          id=$(aws codebuild start-build --project-name "$PROJECT" \
+            --environment-variables-override "name=REPO_URI,value=$repo_uri" "name=TAG,value=$TAG" \
+            --query build.id --output text)
+          echo "build $id"
+          for _ in $(seq 1 150); do
+            st=$(aws codebuild batch-get-builds --ids "$id" --query 'builds[0].buildStatus' --output text)
+            [ "$st" = "IN_PROGRESS" ] || break
+            sleep 10
+          done
+          [ "$st" = "SUCCEEDED" ] || { echo "::error::CodeBuild $id terminou em $st."; exit 1; }
+          aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$TAG" \
+            --query 'imageDetails[0].imageDigest' --output text
