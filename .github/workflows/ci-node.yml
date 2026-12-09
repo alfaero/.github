@@ -20,6 +20,10 @@ on:
         description: Vazio = sem build
         type: string
         default: ''
+      download-artifact:
+        description: Artefato do mesmo run a baixar no working-directory antes de instalar (ex. dados de build)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,6 +37,11 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.download-artifact != ''
+        with:
+          name: ${{ inputs.download-artifact }}
+          path: ${{ inputs.working-directory }}
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}

@@ -1,0 +1,67 @@
+# Baixa do S3 um pacote de dados de build (gerado fora do git) e o entrega como artefato do run,
+# para os jobs de teste e de release. O repo fixa qual pacote usar num arquivo de uma linha:
+#   s3://bucket/caminho/pacote.tar.gz <sha256>
+# O hash e conferido: pacote trocado no S3 sem PR derruba o build.
+name: fetch-build-data
+
+on:
+  workflow_call:
+    inputs:
+      version-file:
+        description: Arquivo do repo com "s3://... <sha256>"
+        type: string
+        required: true
+      artifact-name:
+        description: Nome do artefato entregue aos outros jobs
+        type: string
+        default: build-data
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  fetch:
+    name: fetch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ${{ inputs.version-file }}
+          sparse-checkout-cone-mode: false
+
+      - id: ref
+        name: Le a versao fixada
+        env:
+          FILE: ${{ inputs.version-file }}
+        run: |
+          read -r uri sum < "$FILE"
+          [[ "$uri" =~ ^s3://[a-z0-9.-]+/.+\.tar\.gz$ ]] || { echo "::error::$FILE deve ter 's3://.../pacote.tar.gz <sha256>'."; exit 1; }
+          [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::sha256 invalido em $FILE."; exit 1; }
+          {
+            echo "uri=$uri"
+            echo "sum=$sum"
+            echo "name=$(basename "$uri")"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gh-build-${{ github.event.repository.name }}-${{ github.run_id }}
+
+      - name: Baixa e confere o hash
+        env:
+          URI: ${{ steps.ref.outputs.uri }}
+          SUM: ${{ steps.ref.outputs.sum }}
+          NAME: ${{ steps.ref.outputs.name }}
+        run: |
+          mkdir -p out
+          aws s3 cp "$URI" "out/$NAME" --only-show-errors
+          echo "$SUM  out/$NAME" | sha256sum -c -
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: out/
+          retention-days: 1

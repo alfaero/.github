@@ -19,6 +19,10 @@ on:
         description: Comando que gera o pacote (ex. "zip -r function.zip src package.json")
         type: string
         required: true
+      download-artifact:
+        description: Artefato do mesmo run a baixar no working-directory antes de empacotar (ex. dados de build)
+        type: string
+        default: ''
       artifact:
         description: Pacote(s) gerado(s), relativos ao working-directory, separados por espaco (ex. "function.zip va-function.zip")
         type: string
@@ -67,6 +71,11 @@ jobs:
         if: steps.exists.outputs.found == 'false'
         with:
           node-version: ${{ inputs.node-version }}
+      - uses: actions/download-artifact@v4
+        if: steps.exists.outputs.found == 'false' && inputs.download-artifact != ''
+        with:
+          name: ${{ inputs.download-artifact }}
+          path: ${{ inputs.working-directory }}
       - name: Instala
         if: steps.exists.outputs.found == 'false'
         run: ${{ inputs.install-command }}

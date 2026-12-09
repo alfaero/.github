@@ -27,6 +27,7 @@ Run workflow com uma tag -> deploy daquela tag (rollback ou reimplantar)
 
 | `deploy-lambda-zip.yml` | baixa o zip do Release da tag, confere o sha256, publica nas funcoes e confere o CodeSha256 |
 | `deploy-s3.yml` | baixa o `dist.tar.gz` do Release, envia ao S3 com o mesmo cache de hoje (assets imutaveis, index sem cache), confere o index publicado e invalida o CloudFront |
+| `fetch-build-data.yml` | baixa do S3 um pacote de dados gerado fora do git (versao e sha256 fixados num arquivo do repo), confere o hash e entrega como artefato; `ci-node` e `release` recebem com `download-artifact` |
 
 Os de deploy por imagem e Hostinger entram nas proximas fases.
 
@@ -88,3 +89,11 @@ da o prefixo; somar `:environment:production`) e as funcoes dele na politica `de
 O token da org e so leitura: o job que chama `release.yml` precisa do bloco `permissions` acima.
 
 Checagens obrigatorias no ruleset do repo: `card-jira / card-jira` e `ci / test`.
+
+## Dados de build fora do git
+
+Quando o pacote precisa de dados gerados (ex.: plantas e procedimentos do alfaero-atc), eles ficam num
+`.tar.gz` no S3 e o repo fixa qual usar num arquivo de uma linha (`s3://... <sha256>`). O job
+`fetch-build-data` le esse arquivo com o papel de leitura `AWS_BUILD_ROLE_ARN` (so GetObject na pasta do
+repo; o repo precisa estar na confianca do papel para a branch principal e para pull_request). Trocar os
+dados = gerar e enviar um pacote novo e abrir PR mudando essa linha.
