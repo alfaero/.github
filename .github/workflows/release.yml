@@ -20,7 +20,7 @@ on:
         type: string
         required: true
       artifact:
-        description: Caminho do pacote gerado, relativo ao working-directory (um arquivo)
+        description: Pacote(s) gerado(s), relativos ao working-directory, separados por espaco (ex. "function.zip va-function.zip")
         type: string
         required: true
     outputs:
@@ -80,9 +80,13 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           ARTIFACT: ${{ inputs.artifact }}
         run: |
-          test -f "$ARTIFACT" || { echo "::error::Pacote $ARTIFACT nao foi gerado."; exit 1; }
-          sha256sum "$ARTIFACT" | tee "$ARTIFACT.sha256"
-          gh release create "$TAG" "$ARTIFACT" "$ARTIFACT.sha256" \
+          files=()
+          for a in $ARTIFACT; do
+            test -f "$a" || { echo "::error::Pacote $a nao foi gerado."; exit 1; }
+            (cd "$(dirname "$a")" && sha256sum "$(basename "$a")") | tee "$a.sha256"
+            files+=("$a" "$a.sha256")
+          done
+          gh release create "$TAG" "${files[@]}" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$TAG" --generate-notes --latest
       - name: Resumo
