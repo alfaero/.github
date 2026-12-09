@@ -38,9 +38,11 @@ jobs:
           read -r uri sum < "$FILE"
           [[ "$uri" =~ ^s3://[a-z0-9.-]+/.+\.tar\.gz$ ]] || { echo "::error::$FILE deve ter 's3://.../pacote.tar.gz <sha256>'."; exit 1; }
           [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::sha256 invalido em $FILE."; exit 1; }
-          echo "uri=$uri" >> "$GITHUB_OUTPUT"
-          echo "sum=$sum" >> "$GITHUB_OUTPUT"
-          echo "name=$(basename "$uri")" >> "$GITHUB_OUTPUT"
+          {
+            echo "uri=$uri"
+            echo "sum=$sum"
+            echo "name=$(basename "$uri")"
+          } >> "$GITHUB_OUTPUT"
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
