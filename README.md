@@ -25,7 +25,9 @@ Run workflow com uma tag -> deploy daquela tag (rollback ou reimplantar)
 | `ci-node.yml` | `npm ci`, teste e build opcional |
 | `release.yml` | calcula a versao, empacota e cria tag + Release com o pacote e o sha256 |
 
-Os de deploy (Lambda zip, Lambda imagem, S3, Hostinger) entram nas proximas fases.
+| `deploy-lambda-zip.yml` | baixa o zip do Release da tag, confere o sha256, publica nas funcoes e confere o CodeSha256 |
+
+Os de deploy por imagem, S3 e Hostinger entram nas proximas fases.
 
 ## Integrar um repo
 
@@ -39,6 +41,11 @@ on:
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag a publicar (rollback ou reimplantar), ex. v1.4.2
+        required: true
 
 jobs:
   card-jira:
@@ -46,6 +53,7 @@ jobs:
     uses: alfaero/.github/.github/workflows/card-jira.yml@main
 
   ci:
+    if: github.event_name != 'workflow_dispatch'
     uses: alfaero/.github/.github/workflows/ci-node.yml@main
 
   release:
@@ -56,9 +64,24 @@ jobs:
       pull-requests: read
     uses: alfaero/.github/.github/workflows/release.yml@main
     with:
-      package-command: zip -r function.zip src package.json
+      install-command: 'true'
+      package-command: zip -qr function.zip package.json src
       artifact: function.zip
+
+  deploy:
+    needs: release
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.release.result == 'success') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: alfaero/.github/.github/workflows/deploy-lambda-zip.yml@main
+    with:
+      tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release.outputs.tag }}
+      functions: minha-funcao
 ```
+
+Antes do primeiro deploy de um repo: ambiente `production` no repo (so a branch principal), o repo na
+condicao `sub` do papel `alfaero-github-deploy` e as funcoes dele na politica `deploy-code`.
 
 O token da org e so leitura: o job que chama `release.yml` precisa do bloco `permissions` acima.
 

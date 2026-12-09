@@ -1,0 +1,75 @@
+# Publica numa ou mais Lambdas o zip anexado ao Release de uma tag.
+# Serve para o deploy depois do merge e para o rollback (mesma tag = mesmos bytes, sem rebuild).
+# So troca o codigo: configuracao e infraestrutura continuam no deploy.sh local.
+name: deploy-lambda-zip
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Tag do Release (ex. v1.4.4)
+        type: string
+        required: true
+      functions:
+        description: Nomes das funcoes Lambda, separados por espaco
+        type: string
+        required: true
+      asset:
+        description: Nome do zip anexado ao Release
+        type: string
+        default: function.zip
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Valida a tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag invalida: '$TAG' (esperado vX.Y.Z)."; exit 1; }
+
+      - name: Baixa o pacote do Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --pattern "$ASSET.sha256" \
+            || { echo "::error::O Release $TAG nao tem $ASSET anexado. Nada foi publicado."; exit 1; }
+          sha256sum -c "$ASSET.sha256"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gh-${{ github.event.repository.name }}-${{ github.run_id }}
+
+      - name: Publica e confere o hash
+        env:
+          TAG: ${{ inputs.tag }}
+          ASSET: ${{ inputs.asset }}
+          FUNCTIONS: ${{ inputs.functions }}
+        run: |
+          expected=$(openssl dgst -sha256 -binary "$ASSET" | base64)
+          echo "### Deploy $TAG" >> "$GITHUB_STEP_SUMMARY"
+          for fn in $FUNCTIONS; do
+            echo "-> $fn"
+            aws lambda update-function-code --function-name "$fn" --zip-file "fileb://$ASSET" --output text --query CodeSha256 >/dev/null
+            aws lambda wait function-updated --function-name "$fn"
+            got=$(aws lambda get-function-configuration --function-name "$fn" --query CodeSha256 --output text)
+            if [ "$got" != "$expected" ]; then
+              echo "::error::$fn ficou com CodeSha256 $got, esperado $expected."
+              exit 1
+            fi
+            echo "- \`$fn\`: $TAG (CodeSha256 $got)" >> "$GITHUB_STEP_SUMMARY"
+          done
