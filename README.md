@@ -26,8 +26,9 @@ Run workflow com uma tag -> deploy daquela tag (rollback ou reimplantar)
 | `release.yml` | calcula a versao, empacota e cria tag + Release com o pacote e o sha256 |
 
 | `deploy-lambda-zip.yml` | baixa o zip do Release da tag, confere o sha256, publica nas funcoes e confere o CodeSha256 |
+| `deploy-s3.yml` | baixa o `dist.tar.gz` do Release, envia ao S3 com o mesmo cache de hoje (assets imutaveis, index sem cache), confere o index publicado e invalida o CloudFront |
 
-Os de deploy por imagem, S3 e Hostinger entram nas proximas fases.
+Os de deploy por imagem e Hostinger entram nas proximas fases.
 
 ## Integrar um repo
 
@@ -81,7 +82,8 @@ jobs:
 ```
 
 Antes do primeiro deploy de um repo: ambiente `production` no repo (so a branch principal), o repo na
-condicao `sub` do papel `alfaero-github-deploy` e as funcoes dele na politica `deploy-code`.
+condicao `sub` do papel `alfaero-github-deploy` (formato imutavel: `gh api repos/alfaero/<repo>/actions/oidc/customization/sub`
+da o prefixo; somar `:environment:production`) e as funcoes dele na politica `deploy-code`.
 
 O token da org e so leitura: o job que chama `release.yml` precisa do bloco `permissions` acima.
 
