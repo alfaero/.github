@@ -1,0 +1,38 @@
+# CI de projeto Python: instala as dependencias e roda os testes.
+name: ci-python
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        type: string
+        default: '3.12'
+      working-directory:
+        type: string
+        default: '.'
+      install-command:
+        type: string
+        default: 'pip install -r requirements.txt pytest'
+      test-command:
+        type: string
+        default: 'pytest -q'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Instala
+        run: ${{ inputs.install-command }}
+      - name: Testa
+        run: ${{ inputs.test-command }}

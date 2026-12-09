@@ -30,6 +30,9 @@ Run workflow com uma tag -> deploy daquela tag (rollback ou reimplantar)
 | `fetch-build-data.yml` | baixa do S3 um pacote de dados gerado fora do git (versao e sha256 fixados num arquivo do repo), confere o hash e entrega como artefato; `ci-node` e `release` recebem com `download-artifact` |
 | `ecs-image-codebuild.yml` | garante no ECR a imagem da tag; se nao existe (nova ou expirada), monta no CodeBuild a partir do fonte anexado ao Release |
 | `deploy-ecs.yml` | registra revisao da definicao de tarefa igual a atual trocando so a imagem, atualiza o servico e move a tag de protecao (ex. em-uso-prd) |
+| `ci-python.yml` | instala as dependencias e roda o pytest |
+| `ecr-image-buildx.yml` | garante no ECR a imagem da tag; se nao existe, monta (QEMU + buildx) a partir do codigo daquela tag do git |
+| `deploy-lambda-image.yml` | aponta Lambdas de imagem para a imagem da tag e confere o digest de cada uma |
 
 Os de deploy por imagem e Hostinger entram nas proximas fases.
 
