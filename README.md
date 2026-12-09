@@ -11,6 +11,7 @@ Run workflow com uma tag -> deploy daquela tag (rollback ou reimplantar)
 ```
 
 - A versao mora so na tag. Nenhum commit de versao entra na branch.
+- O card `ALF-123` vira link para https://alfaero.atlassian.net/browse/ALF-123 (autolink configurado em cada repo).
 - Etiqueta do PR: sem etiqueta = patch, `versao:minor`, `versao:major`.
 - O deploy publica o pacote anexado ao Release. Rollback = reimplantar o pacote de uma tag anterior, sem rebuild.
 - O CI so troca codigo. Variavel de ambiente, configuracao de funcao e infraestrutura continuam no
