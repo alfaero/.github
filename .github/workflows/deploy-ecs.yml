@@ -1,0 +1,110 @@
+# Troca a imagem de um servico do ECS para a de uma tag: registra uma revisao nova da definicao de tarefa
+# IGUAL a que esta em uso, mudando so a imagem do conteiner, e aponta o servico para ela. Variaveis, CPU,
+# memoria e papeis continuam como estao (quem muda isso e o deploy local do repo).
+# A troca segue a configuracao de deploy do servico (ex. minimumHealthyPercent=0: a tarefa em execucao cai
+# antes da nova subir). Depois, a tag de protecao (ex. em-uso-prd) passa para a imagem nova.
+name: deploy-ecs
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      cluster:
+        type: string
+        required: true
+      service:
+        type: string
+        required: true
+      container:
+        description: Nome do conteiner na definicao de tarefa
+        type: string
+        required: true
+      ecr-repository:
+        type: string
+        required: true
+      in-use-tag:
+        description: Tag que protege a imagem em uso da limpeza do ECR (vazio = nao mexe)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Valida a tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag invalida: '$TAG' (esperado vX.Y.Z)."; exit 1; }
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: gh-${{ github.event.repository.name }}-${{ github.run_id }}
+
+      - name: Registra a definicao de tarefa com a imagem nova e troca o servico
+        env:
+          TAG: ${{ inputs.tag }}
+          CLUSTER: ${{ inputs.cluster }}
+          SERVICE: ${{ inputs.service }}
+          CONTAINER: ${{ inputs.container }}
+          REPO: ${{ inputs.ecr-repository }}
+        run: |
+          aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$TAG" >/dev/null \
+            || { echo "::error::Imagem $REPO:$TAG nao esta no ECR. Nada foi trocado."; exit 1; }
+          account=$(aws sts get-caller-identity --query Account --output text)
+          image="$account.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO:$TAG"
+          current=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].taskDefinition' --output text)
+          aws ecs describe-task-definition --task-definition "$current" --query taskDefinition > current.json
+          jq -e --arg c "$CONTAINER" '.containerDefinitions | map(select(.name == $c)) | length == 1' current.json >/dev/null \
+            || { echo "::error::Conteiner $CONTAINER nao existe em $current."; exit 1; }
+          jq --arg c "$CONTAINER" --arg img "$image" '
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                .registeredAt, .registeredBy, .deregisteredAt)
+            | .containerDefinitions |= map(if .name == $c then .image = $img else . end)' current.json > next.json
+          echo "antes: $current ($(jq -r --arg c "$CONTAINER" '.containerDefinitions[] | select(.name==$c) | .image' current.json))"
+          next=$(aws ecs register-task-definition --cli-input-json file://next.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          echo "nova:  $next ($image)"
+          aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" --task-definition "$next" >/dev/null
+          desired=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" --query 'services[0].desiredCount' --output text)
+          if [ "$desired" != "0" ]; then
+            echo "servico com $desired tarefa(s): esperando estabilizar"
+            aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+          fi
+          used=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" --query 'services[0].taskDefinition' --output text)
+          [ "$used" = "$next" ] || { echo "::error::Servico ficou em $used, esperado $next."; exit 1; }
+          {
+            echo "### Deploy ECS $TAG"
+            echo "- servico \`$CLUSTER/$SERVICE\`: \`$next\`"
+            echo "- imagem \`$image\` ($desired tarefa(s) no momento)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Move a tag de protecao para a imagem nova
+        if: inputs.in-use-tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ inputs.ecr-repository }}
+          IN_USE: ${{ inputs.in-use-tag }}
+        run: |
+          aws ecr batch-get-image --repository-name "$REPO" --image-ids imageTag="$TAG" \
+            --query 'images[0]' --output json > img.json
+          jq -r .imageManifest img.json > manifest.json
+          media=$(jq -r '.imageManifestMediaType // empty' img.json)
+          out=$(aws ecr put-image --repository-name "$REPO" --image-tag "$IN_USE" \
+            --image-manifest "file://manifest.json" ${media:+--image-manifest-media-type "$media"} 2>&1 >/dev/null) \
+            || { echo "$out" | grep -q ImageAlreadyExistsException || { echo "::error::$out"; exit 1; }; }
+          echo "- \`$IN_USE\` agora aponta para \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
